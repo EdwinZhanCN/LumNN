@@ -1,24 +1,18 @@
 use crate::core::{
     context::MLContext,
     packet::{
-        HostTensor, MLPacket, MLPacketDataType, MLPacketDescriptor, PacketPayload,
-        RuntimeType,
+        HostTensor, MLPacket, MLPacketDataType, MLPacketDescriptor, PacketPayload, RuntimeType,
     },
 };
 use half::f16;
 use ort::{
     memory::AllocationDevice,
     session::{SessionInputValue, SessionOutputs},
-    value::{
-        DynTensorValueType, DynValue, Outlet, Tensor, TensorElementType, ValueType,
-    },
+    value::{DynTensorValueType, DynValue, Outlet, Tensor, TensorElementType, ValueType},
 };
-use std::{
-    any::Any,
-    collections::HashMap,
-    sync::Arc,
-};
+use std::{any::Any, collections::HashMap, sync::Arc};
 
+/// A payload wrapper for ONNX Runtime values.
 pub(crate) struct OrtPayload {
     value: DynValue,
 }
@@ -51,7 +45,7 @@ impl PacketPayload for OrtPayload {
     }
 }
 
-/// 从 ORT 的输入/输出定义中提取框架内部使用的静态契约描述。
+/// Extracts static contract descriptions used internally by the framework from ORT's input/output definitions.
 pub(crate) fn descriptors_from_outlets(
     outlets: &[Outlet],
     kind: &str,
@@ -67,7 +61,7 @@ pub(crate) fn descriptors_from_outlets(
     Ok(descriptors)
 }
 
-/// 把上游传入的 `MLPacket` 集合校验并转换成 ORT 可执行的输入。
+/// Validates and converts the incoming `MLPacket` collection into ORT-executable inputs.
 pub(crate) fn prepare_session_inputs(
     inputs: HashMap<String, MLPacket>,
     expected_descriptors: &HashMap<String, MLPacketDescriptor>,
@@ -98,7 +92,7 @@ pub(crate) fn prepare_session_inputs(
     Ok(ort_inputs)
 }
 
-/// 把 ORT 推理结果转换回框架的 `MLPacket` 集合。
+/// Converts ORT inference results back into the framework's `MLPacket` collection.
 pub(crate) fn collect_session_outputs(
     outputs: SessionOutputs<'_>,
     context: Arc<MLContext>,
@@ -114,7 +108,7 @@ pub(crate) fn collect_session_outputs(
     Ok(result)
 }
 
-/// 把 ORT 的值类型转换成当前框架可表达的张量描述。
+/// Converts ORT's value type into a tensor description expressible by the current framework.
 pub(crate) fn descriptor_from_ort_value_type(
     value_type: &ValueType,
 ) -> Result<MLPacketDescriptor, String> {
@@ -131,10 +125,8 @@ pub(crate) fn descriptor_from_ort_value_type(
     })
 }
 
-/// 把 ORT 的张量元素类型映射到框架内部的数据类型。
-pub(crate) fn ort_dtype_to_ml_dtype(
-    dtype: TensorElementType,
-) -> Result<MLPacketDataType, String> {
+/// Maps ORT's tensor element type to the framework's internal data type.
+pub(crate) fn ort_dtype_to_ml_dtype(dtype: TensorElementType) -> Result<MLPacketDataType, String> {
     match dtype {
         TensorElementType::Float32 => Ok(MLPacketDataType::Float32),
         TensorElementType::Float16 => Ok(MLPacketDataType::Float16),
@@ -148,9 +140,9 @@ pub(crate) fn ort_dtype_to_ml_dtype(
     }
 }
 
-/// 把 ORT 的 `i64` 维度转换为内部 `usize` 形状。
+/// Converts ORT's `i64` dimensions to internal `usize` shape.
 ///
-/// 当前框架的 `MLPacketDescriptor` 只支持静态正整数维度，所以这里会拒绝动态维度。
+/// The current framework's `MLPacketDescriptor` only supports static positive integer dimensions, so dynamic dimensions are rejected here.
 pub(crate) fn ort_shape_to_packet_shape(
     dims: impl IntoIterator<Item = i64>,
 ) -> Result<Vec<usize>, String> {
@@ -166,18 +158,15 @@ pub(crate) fn ort_shape_to_packet_shape(
         .collect()
 }
 
-/// 把内部 packet 转成 ORT 可直接消费的张量值。
-pub(crate) fn packet_to_ort_value(
-    input_name: &str,
-    packet: MLPacket,
-) -> Result<DynValue, String> {
+/// Converts internal packet to ORT-consumable tensor value.
+pub(crate) fn packet_to_ort_value(input_name: &str, packet: MLPacket) -> Result<DynValue, String> {
     let (_, descriptor, payload) = packet.into_parts()?;
     let payload = payload.into_any();
 
     match payload.downcast::<OrtPayload>() {
         Ok(payload) => {
-            let actual_descriptor = descriptor_from_ort_value_type(payload.value.dtype())
-                .map_err(|err| {
+            let actual_descriptor =
+                descriptor_from_ort_value_type(payload.value.dtype()).map_err(|err| {
                     format!("input `{input_name}` contains invalid ORT payload: {err}")
                 })?;
             descriptor.validate_compatibility(&actual_descriptor, input_name)?;
@@ -195,7 +184,7 @@ pub(crate) fn packet_to_ort_value(
     }
 }
 
-/// 把 ORT 输出值重新装箱成框架自己的 `MLPacket`。
+/// Repackages ORT output value into the framework's own `MLPacket`.
 pub(crate) fn ort_value_to_packet(
     _output_name: &str,
     value: DynValue,
@@ -206,7 +195,7 @@ pub(crate) fn ort_value_to_packet(
     Ok(MLPacket::from_payload(context, descriptor, payload))
 }
 
-/// 把标准宿主张量转换为 ORT 可消费的 tensor value。
+/// Converts standard host tensor to ORT-consumable tensor value.
 fn host_tensor_to_ort_value(
     input_name: &str,
     shape: Vec<usize>,
@@ -224,6 +213,7 @@ fn host_tensor_to_ort_value(
     }
 }
 
+/// Builds an owned tensor value from the given shape and values.
 fn build_owned_tensor_value<T>(
     input_name: &str,
     shape: Vec<usize>,
@@ -245,6 +235,7 @@ where
         .map_err(|err| format!("failed to build ORT tensor for `{input_name}`: {err}"))
 }
 
+/// Converts a dynamic value to a host tensor.
 fn dyn_value_to_host_tensor(value: &DynValue) -> Result<HostTensor, String> {
     let materialized = maybe_materialize_cpu_tensor(value)?;
     let value = materialized.as_ref().unwrap_or(value);
@@ -256,31 +247,18 @@ fn dyn_value_to_host_tensor(value: &DynValue) -> Result<HostTensor, String> {
     )?;
 
     match dtype {
-        MLPacketDataType::Float32 => {
-            extract_host_tensor::<f32, _>(value, HostTensor::Float32)
-        }
-        MLPacketDataType::Float16 => {
-            extract_host_tensor::<f16, _>(value, HostTensor::Float16)
-        }
-        MLPacketDataType::Int32 => {
-            extract_host_tensor::<i32, _>(value, HostTensor::Int32)
-        }
-        MLPacketDataType::Uint32 => {
-            extract_host_tensor::<u32, _>(value, HostTensor::Uint32)
-        }
-        MLPacketDataType::Int64 => {
-            extract_host_tensor::<i64, _>(value, HostTensor::Int64)
-        }
-        MLPacketDataType::Uint64 => {
-            extract_host_tensor::<u64, _>(value, HostTensor::Uint64)
-        }
+        MLPacketDataType::Float32 => extract_host_tensor::<f32, _>(value, HostTensor::Float32),
+        MLPacketDataType::Float16 => extract_host_tensor::<f16, _>(value, HostTensor::Float16),
+        MLPacketDataType::Int32 => extract_host_tensor::<i32, _>(value, HostTensor::Int32),
+        MLPacketDataType::Uint32 => extract_host_tensor::<u32, _>(value, HostTensor::Uint32),
+        MLPacketDataType::Int64 => extract_host_tensor::<i64, _>(value, HostTensor::Int64),
+        MLPacketDataType::Uint64 => extract_host_tensor::<u64, _>(value, HostTensor::Uint64),
         MLPacketDataType::Int8 => extract_host_tensor::<i8, _>(value, HostTensor::Int8),
-        MLPacketDataType::Uint8 => {
-            extract_host_tensor::<u8, _>(value, HostTensor::Uint8)
-        }
+        MLPacketDataType::Uint8 => extract_host_tensor::<u8, _>(value, HostTensor::Uint8),
     }
 }
 
+/// Attempts to materialize a tensor to CPU if not already accessible.
 fn maybe_materialize_cpu_tensor(value: &DynValue) -> Result<Option<DynValue>, String> {
     let tensor = value
         .view()
@@ -300,10 +278,8 @@ fn maybe_materialize_cpu_tensor(value: &DynValue) -> Result<Option<DynValue>, St
         .map_err(|err| format!("failed to copy ORT tensor to CPU: {err}"))
 }
 
-fn extract_host_tensor<T, F>(
-    value: &DynValue,
-    constructor: F,
-) -> Result<HostTensor, String>
+/// Extracts a host tensor from a dynamic value.
+fn extract_host_tensor<T, F>(value: &DynValue, constructor: F) -> Result<HostTensor, String>
 where
     T: ort::value::PrimitiveTensorElementType + Clone,
     F: FnOnce(Vec<T>) -> HostTensor,
@@ -314,6 +290,7 @@ where
     Ok(constructor(data.to_vec()))
 }
 
+/// Determines the runtime type of a dynamic value.
 fn dyn_value_runtime(value: &DynValue) -> RuntimeType {
     match value.view().into_dyn().try_upgrade() {
         Ok(value) => match value.downcast::<DynTensorValueType>() {

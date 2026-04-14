@@ -5,17 +5,18 @@ use crate::core::context::MLContext;
 use crate::core::packet::{MLPacket, MLPacketDescriptor};
 
 #[async_trait]
+/// Represents a machine learning node that processes input packets into output packets asynchronously.
 pub trait MLNode: Send + Sync {
-    /// 节点名称
+    /// Returns the name of the node.
     fn name(&self) -> &str;
 
-    /// 告诉外界：我要干活，必须给我提供哪些规格的 MLPacket
+    /// Returns the descriptors for the input packets required by this node.
     fn input_descriptors(&self) -> &HashMap<String, MLPacketDescriptor>;
 
-    /// 告诉外界：我干完活，会吐出哪些规格的 MLPacket
+    /// Returns the descriptors for the output packets produced by this node.
     fn output_descriptors(&self) -> &HashMap<String, MLPacketDescriptor>;
 
-    /// 核心执行逻辑
+    /// Executes the node's core logic with the provided inputs and context, returning the output packets.
     async fn execute(
         &self,
         inputs: HashMap<String, MLPacket>,

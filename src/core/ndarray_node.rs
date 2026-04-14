@@ -7,16 +7,16 @@ use async_trait::async_trait;
 use ndarray::{ArrayD, ArrayViewD, IxDyn};
 use std::collections::HashMap;
 
-/// 基于 `ndarray` 的 CPU 节点执行函数。
+/// CPU node execution function based on `ndarray`.
 ///
-/// 该函数以只读视图的形式接收输入，避免在节点内部额外复制输入缓冲区；
-/// 输出返回一个拥有所有权的数组，便于后续重新打包成 `MLPacket`。
+/// This function receives input as a read-only view to avoid additional buffer copying inside the node;
+/// the output returns an array with ownership for subsequent repackaging into `MLPacket`.
 type ComputeFn = Box<dyn Fn(ArrayViewD<'_, f32>) -> Result<ArrayD<f32>, String> + Send + Sync>;
 
-/// 一个显式声明“运行在 CPU / ndarray runtime”上的节点。
+/// A node explicitly declared to run on CPU / ndarray runtime.
 ///
-/// 输入优先消费 `HostTensor::Float32` 快路径；如果上游是其它 runtime，
-/// 则退化到 `to_host_tensor()` 慢路径，把数据物化为宿主内存后再进入 `ndarray`。
+/// Input prioritizes the fast path of consuming `HostTensor::Float32`; if the upstream is another runtime,
+/// it falls back to the slow path of `to_host_tensor()`, materializing data into host memory before entering `ndarray`.
 pub struct NdArrayNode {
     name: String,
     input_name: String,
@@ -27,9 +27,9 @@ pub struct NdArrayNode {
 }
 
 impl NdArrayNode {
-    /// 创建一个单输入、单输出的 `ndarray` CPU 节点。
+    /// Creates a single-input, single-output `ndarray` CPU node.
     ///
-    /// 当前实现只支持 `Float32`，因为计算闭包以 `ArrayViewD<f32>` 作为输入。
+    /// The current implementation only supports `Float32`, because the compute closure takes `ArrayViewD<f32>` as input.
     pub fn new(
         name: impl Into<String>,
         input_name: impl Into<String>,
@@ -141,7 +141,7 @@ impl MLNode for NdArrayNode {
         })?;
 
         let output_array = (self.compute)(input_view)?;
-        // 统一拉平成连续宿主缓冲区，避免依赖 `ndarray` 的内部布局细节。
+        // Flatten into a contiguous host buffer to avoid depending on `ndarray`'s internal layout details.
         let output_values = output_array.iter().copied().collect::<Vec<_>>();
         let output_desc = self
             .output_descriptors

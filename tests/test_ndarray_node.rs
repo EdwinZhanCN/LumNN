@@ -8,6 +8,7 @@ use std::{collections::HashMap, sync::Arc};
 
 #[tokio::test]
 async fn test_ndarray_node_runs_on_cpu_runtime() {
+    // Create an NdArrayNode that normalizes input by dividing each value by 2.
     let node = NdArrayNode::new(
         "normalize",
         "input",
@@ -24,6 +25,7 @@ async fn test_ndarray_node_runs_on_cpu_runtime() {
     )
     .expect("node creation should succeed");
 
+    // Create an input packet with values [2.0, 4.0, 6.0, 8.0]
     let packet = MLPacket::from_host_tensor(
         Arc::new(MLContext::default()),
         MLPacketDescriptor {
@@ -34,6 +36,7 @@ async fn test_ndarray_node_runs_on_cpu_runtime() {
     )
     .expect("packet creation should succeed");
 
+    // Execute the node with the input packet
     let outputs = node
         .execute(
             HashMap::from([("input".to_string(), packet)]),
@@ -42,14 +45,15 @@ async fn test_ndarray_node_runs_on_cpu_runtime() {
         .await
         .expect("ndarray node should execute successfully");
 
-    let output = outputs
-        .get("output")
-        .expect("output packet should exist");
+    // Retrieve the output packet
+    let output = outputs.get("output").expect("output packet should exist");
+    // Assert that the output runtime is CPU
     assert_eq!(
         output.runtime().await.expect("runtime should be available"),
         RuntimeType::Cpu
     );
 
+    // Check the output values, which should be [1.0, 2.0, 3.0, 4.0] after normalization
     match output
         .to_host_tensor()
         .await

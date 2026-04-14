@@ -4,17 +4,20 @@ use lumnn::core::packet::{
 };
 use std::sync::Arc;
 
-// 定义一个通用的“算子/模型”接口。
-// 这里直接返回 `Result`，让测试能明确暴露 packet 组装或校验失败。
+/// A mock model node that processes an MLPacket and returns a Result.
 type MockModelNode = Box<dyn Fn(MLPacket) -> Result<MLPacket, String> + Send + Sync>;
 
+/// Tests the orchestration of a simple pipeline with two mock nodes.
 #[tokio::test]
 async fn test_pipeline_orchestration() {
-    // 节点 A：模拟一个特征提取器，把所有元素 +10。
+    // Node A: Simulates a feature extractor that adds 10 to each element.
     let node_a: MockModelNode = Box::new(|packet| {
         let (context, descriptor, payload) = packet.into_parts()?;
 
-        println!("Node A: Processing packet with shape {:?}", descriptor.shape);
+        println!(
+            "Node A: Processing packet with shape {:?}",
+            descriptor.shape
+        );
         assert_eq!(payload.runtime(), RuntimeType::Cpu);
 
         let transformed = match payload.to_host_tensor()? {
@@ -31,7 +34,7 @@ async fn test_pipeline_orchestration() {
         MLPacket::from_host_tensor(context, descriptor, transformed)
     });
 
-    // 节点 B：模拟一个分类器。
+    // Node B: Simulates a classifier.
     let node_b: MockModelNode = Box::new(|packet| {
         let (context, descriptor, payload) = packet.into_parts()?;
 
@@ -53,11 +56,11 @@ async fn test_pipeline_orchestration() {
         MLPacket::from_host_tensor(context, descriptor, host_tensor)
     });
 
-    // --- 组装并运行流水线 ---
+    // Assemble and run the pipeline
     let context = Arc::new(MLContext::default());
     let descriptor = MLPacketDescriptor {
         dtype: MLPacketDataType::Float32,
-        shape: vec![2, 2], // 简单的 2x2 矩阵
+        shape: vec![2, 2], // Simple 2x2 matrix
     };
     let initial_packet = MLPacket::from_host_tensor(
         context,
@@ -70,7 +73,10 @@ async fn test_pipeline_orchestration() {
     let final_out = node_b(out_a).expect("node B should succeed");
 
     assert_eq!(
-        final_out.runtime().await.expect("final packet should have runtime"),
+        final_out
+            .runtime()
+            .await
+            .expect("final packet should have runtime"),
         RuntimeType::Cpu
     );
 

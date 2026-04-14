@@ -3,6 +3,7 @@ use half::f16;
 use std::{any::Any, sync::Arc};
 use tokio::sync::Mutex;
 
+/// Supported data types for machine learning packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MLPacketDataType {
     Float32,
@@ -16,6 +17,7 @@ pub enum MLPacketDataType {
 }
 
 impl MLPacketDataType {
+    /// Returns the size in bytes of one element of this data type.
     pub fn byte_size(&self) -> usize {
         match self {
             MLPacketDataType::Float32 | MLPacketDataType::Int32 | MLPacketDataType::Uint32 => 4,
@@ -26,6 +28,7 @@ impl MLPacketDataType {
     }
 }
 
+/// Describes the data type and shape of an MLPacket.
 #[derive(Debug, Clone)]
 pub struct MLPacketDescriptor {
     pub dtype: MLPacketDataType,
@@ -33,10 +36,12 @@ pub struct MLPacketDescriptor {
 }
 
 impl MLPacketDescriptor {
+    /// Returns the total number of elements in the tensor described by this descriptor.
     pub fn element_count(&self) -> usize {
         self.shape.iter().product()
     }
 
+    /// Returns the total byte length of the tensor described by this descriptor.
     pub fn byte_length(&self) -> usize {
         self.element_count() * self.dtype.byte_size()
     }
@@ -44,11 +49,7 @@ impl MLPacketDescriptor {
     /// 校验当前描述符是否能接受另一个实际描述符。
     ///
     /// 这里把 `self` 视为契约中的“期望值”，`actual` 视为运行时收到的真实数据描述。
-    pub fn validate_compatibility(
-        &self,
-        actual: &Self,
-        packet_name: &str,
-    ) -> Result<(), String> {
+    pub fn validate_compatibility(&self, actual: &Self, packet_name: &str) -> Result<(), String> {
         if actual.dtype != self.dtype {
             return Err(format!(
                 "input `{packet_name}` dtype mismatch: expected {:?}, got {:?}",
@@ -67,6 +68,7 @@ impl MLPacketDescriptor {
     }
 }
 
+/// Represents the runtime type where the packet payload resides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeType {
     Cpu,
@@ -74,6 +76,7 @@ pub enum RuntimeType {
     Unknown,
 }
 
+/// A tensor stored in host memory, supporting various data types.
 #[derive(Debug, Clone)]
 pub enum HostTensor {
     Float32(Vec<f32>),
@@ -87,6 +90,7 @@ pub enum HostTensor {
 }
 
 impl HostTensor {
+    /// Returns the data type of this host tensor.
     pub fn dtype(&self) -> MLPacketDataType {
         match self {
             HostTensor::Float32(_) => MLPacketDataType::Float32,
@@ -100,6 +104,7 @@ impl HostTensor {
         }
     }
 
+    /// Returns the number of elements in this tensor.
     pub fn element_count(&self) -> usize {
         match self {
             HostTensor::Float32(values) => values.len(),
@@ -113,6 +118,7 @@ impl HostTensor {
         }
     }
 
+    /// Validates that this tensor matches the given descriptor.
     pub fn validate_against(
         &self,
         descriptor: &MLPacketDescriptor,
@@ -137,43 +143,33 @@ impl HostTensor {
         Ok(())
     }
 
+    /// Creates a HostTensor from a boxed Any, given the data type.
     pub fn from_any(
         data: Box<dyn Any + Send + Sync>,
         dtype: MLPacketDataType,
     ) -> Result<Self, String> {
         match dtype {
-            MLPacketDataType::Float32 => {
-                downcast_boxed_vec::<f32>(data).map(HostTensor::Float32)
-            }
-            MLPacketDataType::Float16 => {
-                downcast_boxed_vec::<f16>(data).map(HostTensor::Float16)
-            }
-            MLPacketDataType::Int32 => {
-                downcast_boxed_vec::<i32>(data).map(HostTensor::Int32)
-            }
-            MLPacketDataType::Uint32 => {
-                downcast_boxed_vec::<u32>(data).map(HostTensor::Uint32)
-            }
-            MLPacketDataType::Int64 => {
-                downcast_boxed_vec::<i64>(data).map(HostTensor::Int64)
-            }
-            MLPacketDataType::Uint64 => {
-                downcast_boxed_vec::<u64>(data).map(HostTensor::Uint64)
-            }
-            MLPacketDataType::Int8 => {
-                downcast_boxed_vec::<i8>(data).map(HostTensor::Int8)
-            }
-            MLPacketDataType::Uint8 => {
-                downcast_boxed_vec::<u8>(data).map(HostTensor::Uint8)
-            }
+            MLPacketDataType::Float32 => downcast_boxed_vec::<f32>(data).map(HostTensor::Float32),
+            MLPacketDataType::Float16 => downcast_boxed_vec::<f16>(data).map(HostTensor::Float16),
+            MLPacketDataType::Int32 => downcast_boxed_vec::<i32>(data).map(HostTensor::Int32),
+            MLPacketDataType::Uint32 => downcast_boxed_vec::<u32>(data).map(HostTensor::Uint32),
+            MLPacketDataType::Int64 => downcast_boxed_vec::<i64>(data).map(HostTensor::Int64),
+            MLPacketDataType::Uint64 => downcast_boxed_vec::<u64>(data).map(HostTensor::Uint64),
+            MLPacketDataType::Int8 => downcast_boxed_vec::<i8>(data).map(HostTensor::Int8),
+            MLPacketDataType::Uint8 => downcast_boxed_vec::<u8>(data).map(HostTensor::Uint8),
         }
     }
 }
 
+/// Trait for payloads in an MLPacket that can be materialized as host tensors.
 pub trait PacketPayload: Send + Sync + Any {
+    /// Returns the runtime type of this payload.
     fn runtime(&self) -> RuntimeType;
+    /// Returns this payload as a reference to Any.
     fn as_any(&self) -> &(dyn Any + Send + Sync);
+    /// Consumes this payload into a Box<Any>.
     fn into_any(self: Box<Self>) -> Box<dyn Any + Send + Sync>;
+    /// Converts this payload to a host tensor.
     fn to_host_tensor(&self) -> Result<HostTensor, String>;
 }
 
@@ -195,6 +191,7 @@ impl PacketPayload for HostTensor {
     }
 }
 
+/// A packet containing machine learning data, including descriptor and payload.
 pub struct MLPacket {
     pub descriptor: MLPacketDescriptor,
     context: Arc<MLContext>,
@@ -202,6 +199,7 @@ pub struct MLPacket {
 }
 
 impl MLPacket {
+    /// Creates a new MLPacket from raw data.
     pub fn new(
         context: Arc<MLContext>,
         descriptor: MLPacketDescriptor,
@@ -210,9 +208,14 @@ impl MLPacket {
         let host_tensor = HostTensor::from_any(data, descriptor.dtype)?;
         host_tensor.validate_against(&descriptor, "packet")?;
 
-        Ok(Self::from_payload(context, descriptor, Box::new(host_tensor)))
+        Ok(Self::from_payload(
+            context,
+            descriptor,
+            Box::new(host_tensor),
+        ))
     }
 
+    /// Creates a new MLPacket from a host tensor.
     pub fn from_host_tensor(
         context: Arc<MLContext>,
         descriptor: MLPacketDescriptor,
@@ -222,6 +225,7 @@ impl MLPacket {
         Ok(Self::from_payload(context, descriptor, Box::new(tensor)))
     }
 
+    /// Creates a new MLPacket from a payload.
     pub fn from_payload(
         context: Arc<MLContext>,
         descriptor: MLPacketDescriptor,
@@ -234,12 +238,13 @@ impl MLPacket {
         }
     }
 
+    /// Destroys the payload in this packet.
     pub async fn destroy(&self) {
         let mut data_guard = self.data.lock().await;
         *data_guard = None;
     }
 
-    /// 返回当前 payload 的 runtime 类型，供调用方做快慢路径分发。
+    /// Returns the runtime type of the current payload, allowing the caller to dispatch fast or slow paths.
     pub async fn runtime(&self) -> Result<RuntimeType, String> {
         let data_guard = self.data.lock().await;
         let payload = data_guard
@@ -248,10 +253,9 @@ impl MLPacket {
         Ok(payload.runtime())
     }
 
-    /// 将当前 payload 物化为标准宿主张量。
-    ///
-    /// 对已经是宿主张量的 payload，这只是一次轻量克隆。
-    /// 对后端专属 payload，这可能触发真实的数据搬运。
+    /// Materializes the current payload into a standard host tensor.
+    /// For payloads that are already host tensors, this is just a lightweight clone.
+    /// For backend-specific payloads, this may trigger actual data transfer.
     pub async fn to_host_tensor(&self) -> Result<HostTensor, String> {
         let data_guard = self.data.lock().await;
         let payload = data_guard
@@ -260,17 +264,10 @@ impl MLPacket {
         payload.to_host_tensor()
     }
 
-    /// 消费当前 packet，并返回上下文、描述符和底层 payload。
+    /// Consumes the current packet and returns the context, descriptor, and underlying payload.
     pub fn into_parts(
         self,
-    ) -> Result<
-        (
-            Arc<MLContext>,
-            MLPacketDescriptor,
-            Box<dyn PacketPayload>,
-        ),
-        String,
-    > {
+    ) -> Result<(Arc<MLContext>, MLPacketDescriptor, Box<dyn PacketPayload>), String> {
         let Self {
             descriptor,
             context,
@@ -285,6 +282,7 @@ impl MLPacket {
     }
 }
 
+/// Attempts to downcast a boxed Any to a Vec<T>.
 fn downcast_boxed_vec<T: Send + Sync + 'static>(
     data: Box<dyn Any + Send + Sync>,
 ) -> Result<Vec<T>, String> {
@@ -314,23 +312,19 @@ mod tests {
 
     #[test]
     fn test_packet_any_downcast() {
-        // 1. 准备数据 (模拟从外界读入的图片张量)
+        // 1. Prepare data (simulating an image tensor read from external source)
         let raw_data: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0];
 
-        // 2. 装箱：放进 Packet
+        // 2. Pack: Put into Packet
         let desc = MLPacketDescriptor {
             dtype: MLPacketDataType::Float32,
             shape: vec![1, 4],
         };
         // 注意这里的 Box::new(raw_data) 作为 Any
-        let packet = MLPacket::new(
-            Arc::new(MLContext {}),
-            desc,
-            Box::new(raw_data),
-        )
-        .expect("packet creation should succeed");
+        let packet = MLPacket::new(Arc::new(MLContext {}), desc, Box::new(raw_data))
+            .expect("packet creation should succeed");
 
-        // 3. 拆箱：模拟下一个节点拿数据的过程 (使用异步代码块测试)
+        // 3. Unpack: Simulate the next node taking data (using async block for testing)
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let data_guard = packet.data.lock().await;
@@ -368,7 +362,10 @@ mod tests {
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            assert_eq!(packet.runtime().await.expect("runtime should exist"), RuntimeType::Cpu);
+            assert_eq!(
+                packet.runtime().await.expect("runtime should exist"),
+                RuntimeType::Cpu
+            );
 
             let host_tensor = packet
                 .to_host_tensor()

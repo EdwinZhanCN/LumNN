@@ -11,21 +11,22 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Represents a node that executes ONNX models using ONNX Runtime.
 pub struct OrtNode {
     name: String,
-    /// 真实的 ONNX Runtime session。
+    /// The actual ONNX Runtime session.
     ///
-    /// `ort::Session::run` 需要可变借用，而 `MLNode::execute` 只提供 `&self`，
-    /// 因此这里用 `Mutex` 包一层来提供安全的内部可变性。
+    /// `ort::Session::run` requires a mutable borrow, but `MLNode::execute` only provides `&self`,
+    /// so we wrap it in a `Mutex` to provide safe internal mutability.
     session: Mutex<Session>,
-    /// 缓存模型输入契约，避免每次执行都重新解析模型元数据。
+    /// Cached model input descriptors to avoid re-parsing model metadata on each execution.
     input_descriptors: HashMap<String, MLPacketDescriptor>,
-    /// 缓存模型输出契约，供外界查询节点能力。
+    /// Cached model output descriptors for external queries of node capabilities.
     output_descriptors: HashMap<String, MLPacketDescriptor>,
 }
 
 impl OrtNode {
-    /// 加载 ONNX 模型，并缓存输入输出契约。
+    /// Loads an ONNX model and caches input and output descriptors.
     pub fn new(model_path: &str, name: String) -> Result<Self, String> {
         let session = Session::builder()
             .map_err(|err| format!("failed to create ORT session builder: {err}"))?
