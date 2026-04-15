@@ -1,72 +1,125 @@
-use lumnn::core::context::{MLContext, MLContextOptions};
-use lumnn::core::packet::{
-    HostTensor, MLPacket, MLPacketDataType, MLPacketDescriptor, RuntimeType,
+use async_trait::async_trait;
+use lumnn::core::{
+    context::{MLContext, MLContextOptions},
+    node::MLNode,
+    packet::{HostTensor, MLPacket, MLPacketDataType, MLPacketDescriptor, RuntimeType},
+    pipeline::MLPipeline,
 };
+use std::collections::HashMap;
 
-/// A mock model node that processes an MLPacket and returns a Result.
-type MockModelNode = Box<dyn Fn(MLPacket) -> Result<MLPacket, String> + Send + Sync>;
+type TransformFn = Box<dyn Fn(Vec<f32>) -> Vec<f32> + Send + Sync>;
 
-/// Tests the orchestration of a simple pipeline with two mock nodes.
-#[tokio::test]
-async fn test_pipeline_orchestration() {
-    // Node A: Simulates a feature extractor that adds 10 to each element.
-    let node_a: MockModelNode = Box::new(|packet| {
-        let (context, descriptor, payload) = packet.into_parts()?;
+struct MockNode {
+    name: String,
+    input_name: String,
+    output_name: String,
+    input_descriptors: HashMap<String, MLPacketDescriptor>,
+    output_descriptors: HashMap<String, MLPacketDescriptor>,
+    transform: TransformFn,
+}
 
-        println!(
-            "Node A: Processing packet with shape {:?}",
-            descriptor.shape
-        );
-        assert_eq!(payload.runtime(), RuntimeType::Cpu);
+impl MockNode {
+    fn new(
+        name: impl Into<String>,
+        input_name: impl Into<String>,
+        output_name: impl Into<String>,
+        descriptor: MLPacketDescriptor,
+        transform: TransformFn,
+    ) -> Self {
+        let input_name = input_name.into();
+        let output_name = output_name.into();
 
-        let transformed = match payload.to_host_tensor()? {
-            HostTensor::Float32(values) => {
-                HostTensor::Float32(values.into_iter().map(|value| value + 10.0).collect())
-            }
-            other => {
-                return Err(format!(
-                    "Node A expected Float32 host tensor, got {other:?}"
-                ));
-            }
-        };
+        Self {
+            name: name.into(),
+            input_name: input_name.clone(),
+            output_name: output_name.clone(),
+            input_descriptors: HashMap::from([(input_name, descriptor.clone())]),
+            output_descriptors: HashMap::from([(output_name, descriptor)]),
+            transform,
+        }
+    }
+}
 
-        MLPacket::from_host_tensor(context, descriptor, transformed)
-    });
+#[async_trait]
+impl MLNode for MockNode {
+    fn name(&self) -> &str {
+        &self.name
+    }
 
-    // Node B: Simulates a classifier.
-    let node_b: MockModelNode = Box::new(|packet| {
-        let (context, descriptor, payload) = packet.into_parts()?;
+    fn input_descriptors(&self) -> &HashMap<String, MLPacketDescriptor> {
+        &self.input_descriptors
+    }
 
-        println!("Node B: Received packet. Validating dtype...");
-        assert_eq!(descriptor.dtype, MLPacketDataType::Float32);
+    fn output_descriptors(&self) -> &HashMap<String, MLPacketDescriptor> {
+        &self.output_descriptors
+    }
 
-        let host_tensor = payload.to_host_tensor()?;
-        match &host_tensor {
-            HostTensor::Float32(values) => {
-                assert_eq!(values, &vec![11.0, 12.0, 13.0, 14.0]);
-            }
-            other => {
-                return Err(format!(
-                    "Node B expected Float32 host tensor, got {other:?}"
-                ));
-            }
+    async fn execute(
+        &self,
+        mut inputs: HashMap<String, MLPacket>,
+        _context: &MLContext,
+    ) -> Result<HashMap<String, MLPacket>, String> {
+        let packet = inputs
+            .remove(&self.input_name)
+            .ok_or_else(|| format!("missing required input `{}`", self.input_name))?;
+
+        if !inputs.is_empty() {
+            return Err("unexpected extra inputs".to_string());
         }
 
-        MLPacket::from_host_tensor(context, descriptor, host_tensor)
-    });
+        let (context, descriptor, payload) = packet.into_parts()?;
+        assert_eq!(payload.runtime(), RuntimeType::Cpu);
 
-    // Assemble and run the pipeline
+        let values = match payload.to_host_tensor()? {
+            HostTensor::Float32(values) => values,
+            other => return Err(format!("expected Float32 host tensor, got {other:?}")),
+        };
+
+        let output_values = (self.transform)(values);
+        let output_packet =
+            MLPacket::from_host_tensor(context, descriptor, HostTensor::Float32(output_values))?;
+
+        Ok(HashMap::from([(self.output_name.clone(), output_packet)]))
+    }
+}
+
+#[tokio::test]
+async fn test_pipeline_orchestration() {
     let context = MLContext::new(MLContextOptions::default()).expect("context should initialize");
     let descriptor = MLPacketDescriptor {
         dtype: MLPacketDataType::Float32,
-        shape: vec![2, 2], // Simple 2x2 matrix
+        shape: vec![2, 2],
     };
+
+    let node_a = MockNode::new(
+        "add_ten",
+        "image",
+        "features",
+        descriptor.clone(),
+        Box::new(|values| values.into_iter().map(|value| value + 10.0).collect()),
+    );
+    let node_b = MockNode::new(
+        "identity",
+        "features",
+        "result",
+        descriptor.clone(),
+        Box::new(|values| values),
+    );
+    let pipeline = MLPipeline::new(
+        "mock_pipeline",
+        context.clone(),
+        vec![Box::new(node_a), Box::new(node_b)],
+    );
+
     let initial_packet = context
         .packet_from_host_tensor(descriptor, HostTensor::Float32(vec![1.0, 2.0, 3.0, 4.0]))
         .expect("initial packet creation should succeed");
 
-    let out_a = node_a(initial_packet).expect("node A should succeed");
-    let final_out = node_b(out_a).expect("node B should succeed");
+    let mut outputs = pipeline
+        .run(HashMap::from([("image".to_string(), initial_packet)]))
+        .await
+        .expect("pipeline should run");
+    let final_out = outputs.remove("result").expect("result should exist");
 
     assert_eq!(
         final_out
@@ -84,6 +137,17 @@ async fn test_pipeline_orchestration() {
         HostTensor::Float32(values) => assert_eq!(values, vec![11.0, 12.0, 13.0, 14.0]),
         other => panic!("unexpected final host tensor variant: {other:?}"),
     }
+}
 
-    println!("Pipeline executed successfully!");
+#[tokio::test]
+async fn test_empty_pipeline_returns_error() {
+    let context = MLContext::new(MLContextOptions::default()).expect("context should initialize");
+    let pipeline = MLPipeline::new("empty", context, Vec::new());
+
+    let error = match pipeline.run(HashMap::new()).await {
+        Ok(_) => panic!("empty pipeline should fail"),
+        Err(error) => error,
+    };
+
+    assert!(error.contains("has no nodes"));
 }

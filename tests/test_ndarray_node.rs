@@ -1,9 +1,9 @@
 use lumnn::core::{
     context::{MLContext, MLContextOptions},
-    ndarray_node::NdArrayNode,
     node::MLNode,
     packet::{HostTensor, MLPacketDataType, MLPacketDescriptor, RuntimeType},
 };
+use lumnn::ndarray::node::NdArrayNode;
 use std::collections::HashMap;
 
 #[tokio::test]
