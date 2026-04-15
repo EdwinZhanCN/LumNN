@@ -298,7 +298,12 @@ fn downcast_boxed_vec<T: Send + Sync + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::context::{MLContext, MLContextOptions};
     use std::sync::Arc;
+
+    fn test_context() -> Arc<MLContext> {
+        MLContext::new(MLContextOptions::default()).expect("context creation should succeed")
+    }
 
     #[test]
     fn test_descriptor_memory_size() {
@@ -320,8 +325,7 @@ mod tests {
             dtype: MLPacketDataType::Float32,
             shape: vec![1, 4],
         };
-        // 注意这里的 Box::new(raw_data) 作为 Any
-        let packet = MLPacket::new(Arc::new(MLContext {}), desc, Box::new(raw_data))
+        let packet = MLPacket::new(test_context(), desc, Box::new(raw_data))
             .expect("packet creation should succeed");
 
         // 3. Unpack: Simulate the next node taking data (using async block for testing)
@@ -351,7 +355,7 @@ mod tests {
     #[test]
     fn test_packet_runtime_and_to_host_tensor() {
         let packet = MLPacket::from_host_tensor(
-            Arc::new(MLContext {}),
+            test_context(),
             MLPacketDescriptor {
                 dtype: MLPacketDataType::Float32,
                 shape: vec![1, 4],
@@ -382,7 +386,7 @@ mod tests {
     #[test]
     fn test_packet_runtime_after_destroy_returns_error() {
         let packet = MLPacket::from_host_tensor(
-            Arc::new(MLContext {}),
+            test_context(),
             MLPacketDescriptor {
                 dtype: MLPacketDataType::Uint8,
                 shape: vec![4],

@@ -1,5 +1,5 @@
 use lumnn::core::{
-    context::MLContext,
+    context::{MLContext, MLContextOptions},
     node::MLNode,
     packet::{HostTensor, MLPacket, MLPacketDataType, MLPacketDescriptor, RuntimeType},
 };
@@ -9,7 +9,6 @@ use std::{
     collections::HashMap,
     fs,
     path::PathBuf,
-    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -20,10 +19,13 @@ const ONNX_OPSET_VERSION: i64 = 13;
 /// Tests that OrtNode can execute a tiny ONNX model performing matrix multiplication and addition.
 #[tokio::test]
 async fn test_ort_node_executes_tiny_matmul_add_model() {
+    let context = MLContext::new(MLContextOptions::default()).expect("context should initialize");
+
     // Create a temporary ONNX model file
     let model_path = write_tiny_matmul_add_model();
     // Load the model into an OrtNode
     let node = OrtNode::new(
+        context.as_ref(),
         model_path
             .to_str()
             .expect("temporary ONNX path should be valid UTF-8"),
@@ -45,19 +47,18 @@ async fn test_ort_node_executes_tiny_matmul_add_model() {
     assert_eq!(output_desc.dtype, MLPacketDataType::Float32);
     assert_eq!(output_desc.shape, vec![1, 2]);
 
-    let context = Arc::new(MLContext::default());
     let mut inputs = HashMap::new();
     inputs.insert(
         "X".to_string(),
-        MLPacket::from_host_tensor(
-            Arc::clone(&context),
-            MLPacketDescriptor {
-                dtype: MLPacketDataType::Float32,
-                shape: vec![1, 2],
-            },
-            HostTensor::Float32(vec![1.0, 2.0]),
-        )
-        .expect("input packet should be created"),
+        context
+            .packet_from_host_tensor(
+                MLPacketDescriptor {
+                    dtype: MLPacketDataType::Float32,
+                    shape: vec![1, 2],
+                },
+                HostTensor::Float32(vec![1.0, 2.0]),
+            )
+            .expect("input packet should be created"),
     );
 
     let mut outputs = node
@@ -81,29 +82,30 @@ async fn test_ort_node_executes_tiny_matmul_add_model() {
 
 #[tokio::test]
 async fn test_ort_node_accepts_ort_payload_from_upstream_node() {
+    let context = MLContext::new(MLContextOptions::default()).expect("context should initialize");
+
     // Create a temporary ONNX model file
     let model_path = write_tiny_matmul_add_model();
     let model_path_str = model_path
         .to_str()
         .expect("temporary ONNX path should be valid UTF-8");
-    let first = OrtNode::new(model_path_str, "first".to_string())
+    let first = OrtNode::new(context.as_ref(), model_path_str, "first".to_string())
         .expect("first OrtNode should load tiny ONNX model");
-    let second = OrtNode::new(model_path_str, "second".to_string())
+    let second = OrtNode::new(context.as_ref(), model_path_str, "second".to_string())
         .expect("second OrtNode should load tiny ONNX model");
 
-    let context = Arc::new(MLContext::default());
     let mut initial_inputs = HashMap::new();
     initial_inputs.insert(
         "X".to_string(),
-        MLPacket::from_host_tensor(
-            Arc::clone(&context),
-            MLPacketDescriptor {
-                dtype: MLPacketDataType::Float32,
-                shape: vec![1, 2],
-            },
-            HostTensor::Float32(vec![1.0, 2.0]),
-        )
-        .expect("input packet should be created"),
+        context
+            .packet_from_host_tensor(
+                MLPacketDescriptor {
+                    dtype: MLPacketDataType::Float32,
+                    shape: vec![1, 2],
+                },
+                HostTensor::Float32(vec![1.0, 2.0]),
+            )
+            .expect("input packet should be created"),
     );
 
     let mut first_outputs = first

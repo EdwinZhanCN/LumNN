@@ -27,7 +27,7 @@ pub struct OrtNode {
 
 impl OrtNode {
     /// Loads an ONNX model and caches input and output descriptors.
-    pub fn new(model_path: &str, name: String) -> Result<Self, String> {
+    pub fn new(_context: &MLContext, model_path: &str, name: String) -> Result<Self, String> {
         let session = Session::builder()
             .map_err(|err| format!("failed to create ORT session builder: {err}"))?
             .commit_from_file(model_path)

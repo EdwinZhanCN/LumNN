@@ -1,8 +1,7 @@
-use lumnn::core::context::MLContext;
+use lumnn::core::context::{MLContext, MLContextOptions};
 use lumnn::core::packet::{
     HostTensor, MLPacket, MLPacketDataType, MLPacketDescriptor, RuntimeType,
 };
-use std::sync::Arc;
 
 /// A mock model node that processes an MLPacket and returns a Result.
 type MockModelNode = Box<dyn Fn(MLPacket) -> Result<MLPacket, String> + Send + Sync>;
@@ -57,17 +56,14 @@ async fn test_pipeline_orchestration() {
     });
 
     // Assemble and run the pipeline
-    let context = Arc::new(MLContext::default());
+    let context = MLContext::new(MLContextOptions::default()).expect("context should initialize");
     let descriptor = MLPacketDescriptor {
         dtype: MLPacketDataType::Float32,
         shape: vec![2, 2], // Simple 2x2 matrix
     };
-    let initial_packet = MLPacket::from_host_tensor(
-        context,
-        descriptor,
-        HostTensor::Float32(vec![1.0, 2.0, 3.0, 4.0]),
-    )
-    .expect("initial packet creation should succeed");
+    let initial_packet = context
+        .packet_from_host_tensor(descriptor, HostTensor::Float32(vec![1.0, 2.0, 3.0, 4.0]))
+        .expect("initial packet creation should succeed");
 
     let out_a = node_a(initial_packet).expect("node A should succeed");
     let final_out = node_b(out_a).expect("node B should succeed");

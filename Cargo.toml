@@ -11,7 +11,7 @@ half = "2.7.1"
 image = "0.25.10"
 mdns-sd = "0.19.0"
 ndarray = "0.17.2"
-ort = { version = "2.0.0-rc.12", features = ["half"] }
+ort = { version = "2.0.0-rc.12", features = ["half", "tensorrt", "directml", "cuda", "xnnpack", "coreml"] }
 parking_lot = "0.12.5"
 prost = "0.14.3"
 serde = { version = "1.0.228", features = ["derive"] }
